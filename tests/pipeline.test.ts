@@ -100,4 +100,14 @@ describe("change to delivery", () => {
     expect(r).toMatchObject({ notify: 0, digest: 1, rejected: 1 });
     expect((await db.query<{ headline: string }>("select headline from insights"))[0].headline).toBe(cand.draft.headline);
   });
+  it("does not accept a number because it appears in the insight's id", async () => {
+    await store(db, "toronto", "ttc", [shutdown()], NONE);
+    await matchChanges("toronto", now);
+    const insightId = "c3f9a8ee-45ab-46a6-a0cf-2b6dd0c17436";
+    await db.query("update insights set id = $1", [insightId]);
+    const [cand] = await loadCandidates(userId);
+    const id = await startRun("toronto", "agent", userId);
+    const r = await applyTriage(id, [cand], { decisions: [{ insightId, decision: "digest", headline: "Expect 45 minute delays", body: "Leave early.", why: "x" }] });
+    expect(r.rejected).toBe(1);
+  });
 });
