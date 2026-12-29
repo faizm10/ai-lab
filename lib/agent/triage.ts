@@ -56,7 +56,8 @@ export async function applyTriage(runId: string, candidates: Candidate[], triage
   for (const c of candidates) {
     const d = byId.get(c.insightId);
     const decision = d ? clampDecision(d.decision, c.ceiling) : c.ceiling;
-    const check = d ? groundedText(d, { ...c }) : null;
+    // Digits in the random id are not facts, so they must not vouch for a number in the text.
+    const check = d ? groundedText(d, { ...c, insightId: undefined }) : null;
     const useText = !!d && check?.ok;
     if (d && !useText) out.rejected++;
     out[decision]++;

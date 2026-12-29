@@ -8,20 +8,23 @@ import { inRing, type LonLat } from "@/lib/geo";
 import type { Vehicle } from "@/lib/live/vehicles";
 import type { Category, Commute, Itinerary } from "@/lib/types";
 import { AgentInput, AgentLog, AgentStatus, useAgent } from "./Agent";
-import { api, LABEL, type Insight, type Me } from "./api";
-import { useLive, useMedia, useNow, usePoll, useTheme, useVehicles, useWide, type Change } from "./hooks";
+import { api, clock12, type Hit, type Insight, type Me } from "./api";
+import { useLive, useMedia, useNow, usePoll, useVehicles, useWide, type Change } from "./hooks";
 import { Glyph, Icon } from "./icons";
 import { Inspector, type RouteInfo } from "./Inspector";
 import type { CityEngine, CityFeature, Hoods, Selection } from "./map/engine";
+import Link from "next/link";
+import { LAYERS, Layers, RailLines, type RailLine, Updates } from "./Overview";
+import { PlaceInput } from "./PlaceInput";
 import { Panel, Sheet } from "./Panel";
 import { Settings } from "./Settings";
 import { Setup } from "./Setup";
 import { Timeline } from "./Timeline";
-import { JustIn, Today } from "./Today";
+import { Today } from "./Today";
 
 interface MapData { day: string; midnight: number; since: number | null; features: CityFeature[] }
 interface Trip { trip: Itinerary | null; ends: Pick<Commute, "from" | "to"> | null }
-const LAYERS: Category[] = ["transit", "road", "development", "event"];
+
 const UNION: LonLat = [-79.3806, 43.6453];
 const NO_FEATURES: CityFeature[] = [];
 // Fetched as soon as this file runs rather than after the first render.
@@ -32,17 +35,10 @@ const MapCode = dynamic(() => import("./map/engine").then(() => ({ default: () =
 
 const coords = (g: GeoJSON.Geometry): LonLat[] => (g.type === "GeometryCollection" ? g.geometries.flatMap(coords) : g.type === "Point" ? [g.coordinates as LonLat] : (g.coordinates.flat(g.type === "MultiPolygon" ? 2 : g.type === "Polygon" || g.type === "MultiLineString" ? 1 : 0) as LonLat[]));
 
-/** What the server sends: the same frame for either screen size, so nothing jumps when the app takes over. */
-const Shell = ({ brand }: { brand: React.ReactNode }) => <>
-  <div className="glass absolute top-0 left-0 w-[348px] rounded-[22px] px-4 pt-[17px] pb-4 max-[899px]:hidden">{brand}<p className="mt-5 text-sm text-soft">Checking the city…</p></div>
-  <div className="glass absolute right-0 bottom-[118px] h-28 w-[348px] rounded-[22px] min-[1200px]:bottom-4 px-4 py-2.5 text-sm font-bold max-[899px]:hidden">City agent</div>
-  <div className="glass absolute inset-x-0 bottom-4 mx-auto h-[90px] max-w-[760px] rounded-[22px] px-4 py-2.5 min-[1200px]:inset-x-[364px] max-[899px]:hidden"><p className="py-6 text-sm text-soft">Loading today…</p></div>
-  <div className="glass absolute -inset-x-3 -bottom-3 h-[43dvh] rounded-t-3xl px-5 pt-8 min-[900px]:hidden">{brand}<p className="mt-5 text-sm text-soft">Checking the city…</p></div>
-</>;
-
-export function App() {
+export function App({ goDate }: { goDate: string }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [data, setData] = useState<MapData | null>(null);
+  const [rails, setRails] = useState<RailLine[]>([]);
   const [hoods, setHoods] = useState<Hoods | null>(null);
   const [offline, setOffline] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -60,11 +56,14 @@ export function App() {
   const [at, setAt] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [toasts, setToasts] = useState<Change[]>([]);
-  const [open, setOpen] = useState({ today: true, agent: false, detail: true });
-  const [tab, setTab] = useState<"today" | "ask" | "day">("today");
+  const [expanded, setExpanded] = useState(true);
+  const [side, setSide] = useState(true);
+  const [place,setPlace] = useState<Hit|null>(null);
+  const [searchKey,resetSearch] = useState(0);
+  const [tab, setTab] = useState<"overview" | "today" | "ask" | "day">("overview");
   const [stop, setStop] = useState<0 | 1 | 2>(1);
 
-  const [theme, toggleTheme] = useTheme();
+
   const still = useMedia("(prefers-reduced-motion: reduce)"), wide = useWide();
   const now = useNow(20_000);
   const box = useRef<HTMLDivElement>(null), bounds = useRef<HTMLDivElement>(null);
@@ -87,8 +86,8 @@ export function App() {
   const select = (s: Selection, p?: LonLat) => {
     setSel(s);
     setByAgent(false);
-    setOpen((o) => ({ ...o, detail: true }));
-    if (s && stop === 0) setStop(1);
+    setExpanded(true);
+    if (s && !wide && stop !== 1) setStop(1);
     if (s?.type === "vehicle") setVehicle(engine?.vehicle(s.id) ?? null);
     if (s?.type === "hood") engine?.fitHood(s.name);
     const to = p ?? (s?.type === "event" ? features.find((f) => f.properties.id === s.id)?.properties.p : undefined);
@@ -106,7 +105,7 @@ export function App() {
     });
     void Promise.all([engineCode!, painted]).then(([{ CityEngine }]) => {
       if (dead || !box.current) return;
-      made = new CityEngine(box.current, (document.documentElement.dataset.theme as "light" | "dark") || "light", matchMedia("(prefers-reduced-motion: reduce)").matches, {
+      made = new CityEngine(box.current, matchMedia("(prefers-reduced-motion: reduce)").matches, {
         select: (s) => onPick.current(s), ready: () => { performance.mark("map-ready"); setMapError(null); }, fail: setMapError,
       });
       setEngine(made);
@@ -116,14 +115,21 @@ export function App() {
   useEffect(() => {
     if (!engine) return;
     void api<Hoods>("neighbourhoods").then((h) => { setHoods(h); engine.setHoods(h); }).catch(() => {});
-    void api<GeoJSON.FeatureCollection>("lines").then((l) => engine.setRapid(l)).catch(() => {});
+    void api<GeoJSON.FeatureCollection<GeoJSON.LineString,Omit<RailLine,"stops">> & { stations: GeoJSON.FeatureCollection<GeoJSON.Point,{id:string;station:string}> }>("lines?v=4").then(({features,stations}) => {
+      engine.setRapid({type:"FeatureCollection",features}, stations);
+      setRails(features.map(({properties})=>({
+        ...properties,
+        stops: stations.features.filter(s=>s.properties.id===properties.id).map(s=>({
+          name:s.properties.station, at:s.geometry.coordinates as LonLat
+        }))
+      })));
+    }).catch(() => {});
   }, [engine]);
 
   const live = at === null;
-  const nowMin = data ? Math.min(1439, Math.max(0, (now - data.midnight) / 60_000)) : 0, t = at ?? nowMin;
+  const nowMin = data ? Math.min(1439, Math.max(0, Math.floor((now - data.midnight) / 60_000))) : 0, t = at ?? nowMin;
   const kept = useMemo(() => (me?.insights ?? []).filter((x) => x.decision !== "suppress"), [me]);
   const inEffect = useMemo(() => features.filter((f) => f.properties.x.some(([a, b]) => t >= a && t < b)), [features, t]);
-  const nowCount = useMemo(() => features.filter((f) => f.properties.x.some(([a, b]) => nowMin >= a && nowMin < b)).length, [features, nowMin]);
   const shown = useMemo(() => {
     const m = new Map<string, 1 | 2>();
     const mine = new Set(kept.map((x) => x.event_id));
@@ -141,11 +147,12 @@ export function App() {
     if (sel?.type === "vehicle") { const v = list.find((x) => x[0] === sel.id); if (v) setVehicle(v); }
   });
 
+  const rail = rails.find(r=>r.id===selRoute);
   useEffect(() => engine?.setFeatures(features), [engine, features]);
   useEffect(() => engine?.setShown(shown, fresh), [engine, shown, fresh]);
   useEffect(() => engine?.setSelected(sel), [engine, sel]);
   useEffect(() => engine?.setFocus(!!selRoute || (!!(preview?.trip ?? me?.commute) && !marked.length && sel?.type !== "hood")), [engine, selRoute, preview, me, marked, sel]);
-  useEffect(() => void engine?.setTheme(theme), [engine, theme]);
+
   useEffect(() => engine?.setVehicleFilter(!live ? "none" : selRoute ? [selRoute] : vehiclesOn ? null : "none"), [engine, live, selRoute, vehiclesOn]);
   useEffect(() => {
     const places = (me?.watches ?? []).flatMap((w) => (w.spec.scope.type === "place" ? [w.spec.scope] : []));
@@ -153,22 +160,36 @@ export function App() {
     engine?.setHoodStyle(hoodsOn, places.flatMap((s) => (s.area ? [s.area] : [])));
   }, [engine, me, hoodsOn, hoods]);
   useEffect(() => {
-    const right = (sel && open.detail) || open.agent;
-    engine?.setInsets(wide ? { top: 80, bottom: 170, left: open.today ? 430 : 60, right: right ? 420 : 80 } : { top: 80, bottom: Math.round(window.innerHeight * 0.45), left: 28, right: 28 });
-  }, [engine, wide, open, sel]);
+    const inset = () => engine?.setInsets(wide
+      ? {top: 98, bottom: 148, left: 52, right: sel && expanded ? 452 : 66}
+      : {top: 76, bottom: stop===0 ? 144 : Math.min(420, Math.round((window.innerHeight-64)*0.55)), left: 20, right: 20});
+    inset();
+    window.addEventListener("resize",inset);
+    return ()=>window.removeEventListener("resize",inset);
+  }, [engine, wide, expanded, sel,stop]);
+  useEffect(() => {
+    if (!box.current || !engine) return;
+    const observer = new ResizeObserver(()=>engine.resize());
+    observer.observe(box.current);
+    return ()=>observer.disconnect();
+  }, [engine]);
+  useEffect(()=>engine?.markPlace(place?.at),[engine,place]);
 
   useEffect(() => {
-    if (!selRoute || !engine) { engine?.setLine([]); return; }
+    if (!selRoute || !engine) return;
     let on = true;
     api<RouteInfo>(`routes/${selRoute}`).then((info) => {
       if (!on) return;
       setRoute({ id: selRoute, info });
-      engine.setLine(info.lines.map((l) => l.line));
     }, (e: Error) => on && setRoute({ id: selRoute, error: e.message }));
     return () => { on = false; };
   }, [engine, selRoute]);
-  const routeLine = sel?.type === "route" && route?.id === sel.id ? route.info : undefined;
-  useEffect(() => { if (routeLine) engine?.fit(routeLine.lines.flatMap((l) => l.line)); }, [engine, routeLine]);
+  const routeLine = route?.id === selRoute ? route?.info : undefined;
+  useEffect(() => {
+    const lines = routeLine?.lines ?? [];
+    engine?.setLine((rail ? lines.slice(0, 1) : lines).map(l=>l.line), rail?.color);
+  },[engine,routeLine,rail]);
+  useEffect(() => { if (routeLine && sel?.type === "route") engine?.fit(routeLine.lines.flatMap((l) => l.line)); }, [engine, routeLine, sel?.type]);
 
   // ── Your trip ───────────────────────────────────────────────────────
   const commute = me?.commute ?? null;
@@ -204,9 +225,9 @@ export function App() {
   };
   const agent = useAgent({
     centre: () => engine?.centre() ?? UNION, onMap: obey, onWatch: () => void refresh(),
-    onNeedCommute: () => { setView("commute"); setOpen((o) => ({ ...o, today: true })); if (!wide) { setTab("today"); setStop(2); } },
+    onNeedCommute: () => { setView("commute"); setSide(true); setTab("today"); if (!wide) setStop(2); },
   });
-  const ask = (q: string) => { setOpen((o) => ({ ...o, agent: true })); setMarked([]); if (own.current) setLayers(own.current); if (!wide) { setTab("ask"); setStop(1); } void agent.ask(q); };
+  const ask = (q: string) => { setSide(true); setTab("ask"); setView("home"); setMarked([]); if (own.current) setLayers(own.current); if (!wide) setStop(1); void agent.ask(q); };
   const step = agent.turns.at(-1)?.steps.findLast((s) => s.state === "run")?.label;
   const status = <AgentStatus busy={agent.busy} step={step} pulse={pulse} watches={me?.watches.length ?? 0} lost={lost || offline} />;
 
@@ -218,19 +239,18 @@ export function App() {
     if (linked.current || !id || !me || !engine) return;
     linked.current = true;
     const x = me.insights.find((i) => i.id === id);
-    if (x) setTimeout(() => { setOpenId(x.id); if (x.category !== "weather") onPick.current({ type: "event", id: x.event_id }, x.at ?? undefined); }, 0);
+    if (x) setTimeout(() => { setTab("today"); setOpenId(x.id); if (x.category !== "weather") onPick.current({ type: "event", id: x.event_id }, x.at ?? undefined); }, 0);
   }, [me, engine]);
 
   // ── Views ───────────────────────────────────────────────────────────
-  const editing = view === "commute" || (!!me === false && me !== undefined && view === "home") || (!!me && !me.watches.length && view === "home");
+  const editing = view === "commute" || (view === "home" && !me?.watches.length);
   const onSelect = select, onRefresh = () => void refresh();
   const today = me === undefined ? <p className="text-sm text-soft">{offline ? "Can’t reach the server. Trying again." : "Checking the city…"}</p>
-    : view === "settings" && me ? <Settings me={me} onChanged={onRefresh} onClose={() => setView("home")} />
     : editing ? <>
-        <h2 className="text-[25px] leading-[1.15] font-extrabold tracking-tight text-balance">{commute ? "Change your commute" : "What’s in your way today?"}</h2>
-        {!commute && <p className="mt-2 text-[15px] text-soft">{data ? `${nowCount.toLocaleString("en-CA")} things are in effect across Toronto right now. ` : ""}Tell me your trip and I’ll watch for the few that matter to you.</p>}
-        <div className="mt-4"><Setup commute={commute} stepFree={!!me?.settings.stepFree} onPreview={(i, ends) => setPreview({ trip: i, ends })} onSaved={() => { setPreview(null); setView("home"); void refresh(); }} onCancel={commute || me?.watches.length ? () => { setPreview(null); setView("home"); } : undefined} /></div>
-        {!commute && <JustIn recent={recent} onSelect={onSelect} />}
+        <h2 className="text-[25px] leading-[1.15] font-extrabold tracking-tight text-balance">{commute ? "Change your commute" : "Plan your commute"}</h2>
+        {!commute && <p className="mt-2 text-sm text-soft">Find routes and monitor TTC alerts and road closures along the way.</p>}
+        <div className="mt-4"><Setup goDate={goDate} commute={commute} stepFree={!!me?.settings.stepFree} onPreview={(i, ends) => setPreview({ trip: i, ends })} onSaved={() => { setPreview(null); setView("home"); void refresh(); }} onCancel={commute || me?.watches.length ? () => { setPreview(null); setView("home"); } : undefined} /></div>
+
       </>
     : me && <Today me={me} trip={trip} heading={heading} openId={openId} onOpen={openInsight} recent={recent} onSelect={onSelect} onEdit={() => setView("commute")} onChanged={onRefresh} />;
 
@@ -238,7 +258,12 @@ export function App() {
     const h = sel?.type === "hood" ? hoods?.features.find((f) => f.properties.name === sel.name) : undefined;
     return h ? inEffect.filter((f) => coords(f.geometry).some((p) => h.geometry.coordinates.some((r) => inRing(p, r[0])))) : NO_FEATURES;
   }, [sel, hoods, inEffect]);
-  const detail = sel && <Inspector sel={sel} route={route && route.id === selRoute ? route.info ?? null : null} routeError={route && route.id === selRoute ? route.error : undefined} vehicle={vehicle} inside={inside} me={me ?? null} onSelect={onSelect} onRefresh={onRefresh} onLayers={pickLayers} />;
+  const detail = sel && <Inspector rail={rail} onStation={(stop)=>{
+    setPlace({label:stop.name,at:stop.at,kind:"station"});
+    resetSearch(k=>k+1);
+    if(!wide)setStop(1);
+    engine?.fly(stop.at,14);
+  }} sel={sel} route={route && route.id === selRoute ? route.info ?? null : null} routeError={route && route.id === selRoute ? route.error : undefined} vehicle={vehicle} inside={inside} me={me ?? null} onSelect={onSelect} onRefresh={onRefresh} onLayers={pickLayers} />;
   // On a phone there is one sheet, and the agent's answer matters more than the details of what it pointed at.
   const detailed = sel && !(byAgent && tab === "ask");
   const close = <button aria-label="Close details" className="rounded-lg p-2 text-soft hover:text-ink" onClick={() => { setSel(null); if (!marked.length) restore(); }}><Glyph i="close" size={16} /></button>;
@@ -246,61 +271,104 @@ export function App() {
   const dow = data ? new Date(`${data.day}T12:00:00Z`).getUTCDay() : -1;
   const timeline = data && <Timeline features={features} now={nowMin} at={at} onAt={setAt} playing={playing} onPlay={setPlaying} trips={commute?.days.includes(dow) ? [commute.departAt, commute.returnAt] : []} recordedFrom={data.since ? (data.since - data.midnight) / 60_000 : 0} />;
 
-  const counts = useMemo(() => { const c: Partial<Record<Category, number>> = {}; for (const f of inEffect) c[f.properties.c] = (c[f.properties.c] ?? 0) + 1; return c; }, [inEffect]);
-  const chip = (on: boolean) => `flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm max-[1360px]:px-2 font-semibold transition-colors ${on ? "bg-raised text-ink" : "text-faint hover:text-ink"}`;
-  const layerBar = (
-    <div role="group" aria-label="Map layers" className="glass pointer-events-auto flex max-w-full gap-0.5 overflow-x-auto rounded-full p-1 [scrollbar-width:none]">
-      {LAYERS.map((l) => { const on = layers.includes(l); return <button key={l} aria-pressed={on} className={chip(on)} onClick={() => pickLayers(on ? layers.filter((x) => x !== l) : [...layers, l])}><span className={on ? "" : "opacity-45 grayscale"}><Icon c={l} size={16} /></span>{LABEL[l]}<span className="font-normal text-soft">{counts[l] ?? 0}</span></button>; })}
-      <button aria-pressed={vehiclesOn} title="Buses and streetcars, as reported by the TTC. Train positions aren’t published." className={chip(vehiclesOn)} onClick={() => setVehiclesOn(!vehiclesOn)}><Glyph i="bus" size={16} />Vehicles<span className="font-normal text-soft">{!live ? "live only" : vehiclesFailed ? "no signal" : vehiclesOn ? vehicleCount?.toLocaleString("en-CA") ?? "" : ""}</span></button>
-      <button aria-pressed={hoodsOn} className={chip(hoodsOn)} onClick={() => setHoodsOn(!hoodsOn)}><Glyph i="area" size={16} />Areas</button>
-    </div>
-  );
-  const tool = "rounded-full p-2 text-soft hover:text-ink";
-  const tools = (
-    <div className="glass pointer-events-auto flex shrink-0 rounded-full p-1">
-      {wide && <><button aria-label="Zoom in" className={tool} onClick={() => engine?.zoom(1)}><Glyph i="plus" /></button><button aria-label="Zoom out" className={tool} onClick={() => engine?.zoom(-1)}><Glyph i="minus" /></button><button aria-label="Tilt the map" className={tool} onClick={() => engine?.tilt()}><Glyph i="tilt" /></button></>}
-      <button aria-label={theme === "dark" ? "Use light mode" : "Use dark mode"} className={tool} onClick={toggleTheme}><Glyph i={theme === "dark" ? "sun" : "moon"} /></button>
-      {me && <button aria-label="Settings" className={tool} onClick={() => { setView(view === "settings" ? "home" : "settings"); setOpen((o) => ({ ...o, today: true })); setTab("today"); setSel(null); if (stop === 0) setStop(1); }}><Glyph i="gear" /></button>}
-    </div>
-  );
   const notes = (
     <div className="flex flex-col items-center gap-2">
+      {!wide && at !== null && tab !== "day" && <button className="glass pointer-events-auto rounded-xl px-4 py-2 text-sm" onClick={()=>{setPlaying(false);setAt(null)}}>{clock12(at)} · <strong className="text-you">Back to live</strong></button>}
       {(mapError || offline) && <p role="alert" className="glass pointer-events-auto rounded-full px-4 py-2 text-sm">{mapError ?? "Can’t reach the server. What you see may be out of date."}</p>}
       {!!marked.length && <button className="glass pointer-events-auto flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold" onClick={unmark}>{marked.length} highlighted by the agent<Glyph i="close" size={14} /></button>}
-      {preview && !editing && <button className="glass pointer-events-auto flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold" onClick={() => setPreview(null)}>Showing {preview.trip?.label ?? "a trip"}<Glyph i="close" size={14} /></button>}
+      {preview && !(editing && tab==="today") && <button className="glass pointer-events-auto flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold" onClick={() => setPreview(null)}>Showing {preview.trip?.label ?? "a trip"}<Glyph i="close" size={14} /></button>}
       <div aria-live="polite" className="flex w-full flex-col items-center gap-2"><AnimatePresence initial={false}>{toasts.map((c) => (
         <motion.button key={c.n} layout initial={{ opacity: 0, y: -14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.97 }} transition={{ duration: 0.25 }} className="glass pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-2xl px-4 py-3 text-left text-sm" onClick={() => { setAt(null); setToasts((x) => x.filter((y) => y.n !== c.n)); select({ type: "event", id: c.id }, c.p ?? undefined); }}>
           <Icon c={c.c} /><span className="min-w-0"><span className="block font-bold">{c.escalated ? "Got worse" : `New: ${c.k}`}</span><span className="line-clamp-2">{c.t}</span></span>
         </motion.button>))}</AnimatePresence></div>
     </div>
   );
-  const brand = <h1 className="shrink-0 text-[15px] font-extrabold tracking-tight whitespace-nowrap"><svg className="mr-1.5 inline -translate-y-px text-you" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M2 12h4l3-8 5 16 3-8h5" /></svg>CityPulse <span className="font-normal text-soft">Toronto</span></h1>;
-
-  return (
-    <MotionConfig reducedMotion={still ? "always" : "user"}>
-      <div className="fixed inset-0 overflow-hidden">
-        <MapCode />
-        <main aria-label="Live map of Toronto" className="absolute inset-0 bg-ground"><div ref={box} className="h-full w-full" /></main>
-        <div ref={bounds} className="pointer-events-none absolute inset-3 z-10">
-          {wide === null ? <Shell brand={brand} /> : wide ? <>
-            <Panel title={brand} label="Your day" bounds={bounds} open={open.today} onOpen={(o) => setOpen({ ...open, today: o })} className="top-0 left-0 max-h-[calc(100dvh-150px)] w-[348px] min-[1200px]:max-h-[calc(100dvh-40px)]" page={editing ? "edit" : view}>{today}</Panel>
-            <div className="absolute top-0 right-0 left-[364px] flex items-start justify-between gap-3">{layerBar}{tools}</div>
-            <div className="absolute top-14 right-[364px] left-[364px]">{notes}</div>
-            {sel && <Panel key="detail" title={<span className="text-sm font-bold">Details</span>} label="Details" bounds={bounds} open={open.detail} onOpen={(o) => setOpen({ ...open, detail: o })} actions={close} className={`top-14 right-0 w-[348px] ${open.agent ? "max-h-[calc(50dvh-112px)]" : "max-h-[calc(100dvh-336px)]"}`} page={JSON.stringify(sel)}><div className="rise">{detail}</div></Panel>}
-            <Panel title={<><span className="block text-sm font-bold">City agent</span>{status}</>} label="City agent" bounds={bounds} open={open.agent} onOpen={(o) => setOpen({ ...open, agent: o })} className={`right-0 bottom-[118px] w-[348px] min-[1200px]:bottom-4 ${sel ? "max-h-[calc(50dvh-112px)]" : "max-h-[calc(100dvh-224px)]"}`} footer={<AgentInput busy={agent.busy} ask={ask} />}><AgentLog {...agent} ask={ask} /></Panel>
-            <section aria-label="Timeline" className="glass pointer-events-auto absolute inset-x-0 bottom-4 mx-auto max-w-[760px] rounded-[22px] py-2.5 pr-5 pl-3 min-[1200px]:inset-x-[364px]">{timeline ?? <p className="py-6 text-sm text-soft">Loading today…</p>}</section>
-          </> : <>
-            <div className="flex items-start justify-between gap-2"><div className="min-w-0 flex-1">{layerBar}</div>{tools}</div>
-            <div className="mt-2">{notes}</div>
-          </>}
+  const activeTab = tab === "day" && wide ? "overview" : tab;
+  const go = (next: typeof tab) => {
+    if (tab==="today" && editing && (next!=="today" || commute)) setPreview(null);
+    setSide(true); setTab(next); setView("home"); setSel(null);
+    if (!wide) setStop(next==="today"?2:1);
+  };
+  const pickPlace = (hit: Hit | null) => {
+    setPlace(hit);
+    if (!hit) return;
+    setSel(null);
+    if (!wide) setStop(0);
+    if (hit.kind === "neighbourhood" && hoods?.features.some(f=>f.properties.name===hit.label)) {
+      select({type:"hood",name:hit.label});
+    } else engine?.fly(hit.at, 14);
+  };
+  const resetMap = () => { setPlace(null); resetSearch(k=>k+1); setSel(null); engine?.overview(); };
+  const brand = <h1 className="masthead">
+    {/* The homepage is a standalone HTML document served by a route handler. */}
+    {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+    <a href="/" title="Back to the homepage">CityPulse</a>
+  </h1>;
+  const tools = me && <button className="settings-button" aria-label="Settings" aria-pressed={view==="settings"} onClick={()=>{setSide(true); setView(view==="settings"?"home":"settings"); setSel(null); if (!wide) setStop(2);}}><Glyph i="gear"/></button>;
+  const nav = <nav className="dashboard-nav" aria-label="CityPulse views">
+    {([["overview","Overview"],["today","Commute"],["ask","Ask"],["day","Timeline"]] as const)
+      .filter(([key]) => !wide || key !== "day")
+      .map(([key,label])=><button key={key} aria-pressed={activeTab===key && view!=="settings" && (!wide||side)} onClick={()=>go(key)}>{label}</button>)}
+  </nav>;
+  const overview = <>
+    <Layers active={inEffect} layers={layers} onLayers={pickLayers} at={at} ready={!!data}/>
+    <RailLines lines={rails} selected={selRoute} onSelect={id=>{
+      if (selRoute===id) {resetMap();return;}
+      setAt(null);setPlaying(false);select({type:"route",id});
+    }}/>
+    <Updates recent={recent} now={now} ready={!!pulse} onSelect={(s,p)=>{setAt(null);setPlaying(false);select(s,p);}}/>
+  </>;
+  const content = view==="settings" && me ? <Settings me={me} onChanged={onRefresh} onClose={()=>setView("home")}/> :
+    activeTab==="overview" ? overview :
+    activeTab==="today" ? today :
+    activeTab==="ask" ? <section className="ask-view">
+      <h2>Ask CityPulse</h2>
+      <AgentInput busy={agent.busy} ask={ask} onFocus={()=>{if(!wide)setStop(2);}}/>
+      <AgentLog {...agent} ask={ask}/>
+    </section> : timeline;
+  const health = <Link href="/status" className="health" title="View data sources and system status">{status}<Glyph i="chevron" size={14}/></Link>;
+  const dashboards = side || !wide;
+  const page = activeTab + view;
+  return <MotionConfig reducedMotion={still ? "always":"user"}>
+    <div className="city-shell" data-side={dashboards}>
+      <MapCode/>
+      {wide!==false && <header className="topbar">{brand}{nav}{tools}</header>}
+      {wide!==false && dashboards && <aside className="dashboard" aria-label="City dashboard">
+        <div key={page} className="dashboard-body scroll">{wide===null ? <p className="text-sm text-soft">Checking city feeds…</p> : content}</div>
+        {health}
+      </aside>}
+      <main aria-label="Live map of Toronto" className="city-map">
+        <div ref={box} className="h-full w-full"/>
+        <div ref={bounds} className="map-overlay">
+          <div className="map-toolbar">
+            {wide && <button aria-label={side?"Hide dashboard":"Show dashboard"} className="glass show-dashboard" onClick={()=>setSide(!side)}><Glyph i="panel"/></button>}
+            <PlaceInput key={searchKey} mapSearch onSearchFocus={()=>{if(!wide)setStop(0)}} label="Search Toronto" placeholder={wide?"Search places and stations":"Search Toronto"} value={place} onPick={pickPlace}/>
+            <div className="map-options glass">
+              <button aria-label="Vehicles" aria-pressed={vehiclesOn} disabled={!live} title={live?"Show TTC buses and streetcars":"Vehicles are only available live"} onClick={()=>setVehiclesOn(!vehiclesOn)}>
+                <Glyph i="bus" size={18}/><span>Vehicles</span>
+                {vehiclesOn && live && <small>{vehiclesFailed?"Offline":vehicleCount?.toLocaleString("en-CA")}</small>}
+              </button>
+              <button aria-label="Neighbourhoods" aria-pressed={hoodsOn} onClick={()=>setHoodsOn(!hoodsOn)}><Glyph i="area" size={18}/><span>Areas</span></button>
+            </div>
+          </div>
+          <div className="camera glass">
+            <button aria-label="Reset map" title="Reset map" onClick={resetMap}><Glyph i="target" size={20}/></button>
+            <button aria-label="Zoom in" onClick={()=>engine?.zoom(1)}><Glyph i="plus" size={21}/></button>
+            <button aria-label="Zoom out" onClick={()=>engine?.zoom(-1)}><Glyph i="minus" size={21}/></button>
+            <button aria-label="Tilt the map" title="Tilt the map" onClick={()=>engine?.tilt()}><Glyph i="tilt" size={20}/></button>
+          </div>
+          <div className="map-notes">{notes}</div>
+          {wide && sel && <Panel title={<span className="text-base font-bold">Details</span>} label="Details" bounds={bounds} open={expanded} onOpen={setExpanded} actions={close} className="map-detail" page={JSON.stringify(sel)}><div className="rise">{detail}</div></Panel>}
+          {wide && <section aria-label="Timeline" className="glass time-dock">{timeline ?? <p className="py-6 text-sm text-soft">Loading today…</p>}</section>}
         </div>
-        {wide === false && <div className="pointer-events-none absolute inset-0 z-20"><Sheet label="CityPulse" page={detailed ? JSON.stringify(sel) : tab + (editing ? "edit" : view)} stop={stop} onStop={setStop} header={detailed
+      </main>
+      {wide===false && <div className="pointer-events-none absolute inset-0 z-20">
+        <Sheet label="CityPulse" page={detailed?JSON.stringify(sel):page} stop={stop} onStop={setStop} header={detailed
           ? <div className="flex items-center justify-between pb-1"><span className="text-sm font-bold">Details</span>{close}</div>
-          : <><div className="flex items-center gap-3">{brand}<div className="ml-auto min-w-0">{status}</div></div>
-              <div role="tablist" aria-label="Panels" className="mt-1.5 mb-3 flex rounded-full bg-wash p-1 text-sm font-semibold">{([["today", "Today"], ["ask", "Ask"], ["day", "Timeline"]] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`flex-1 rounded-full py-1.5 ${tab === k ? "bg-ink text-onink" : "text-soft"}`} onClick={() => { setTab(k); if (stop === 0) setStop(1); }}>{l}</button>)}</div></>}>
-          <div>{detailed ? detail : tab === "today" ? today : tab === "ask" ? <><AgentInput busy={agent.busy} ask={ask} onFocus={() => setStop(2)} /><div className="mt-3"><AgentLog {...agent} ask={ask} /></div></> : timeline}</div>
-        </Sheet></div>}
-      </div>
-    </MotionConfig>
-  );
+          : <><div className="phone-heading">{brand}{tools}</div>{nav}</>}>
+          {detailed?detail:<div className="phone-body">{content}{health}</div>}
+        </Sheet>
+      </div>}
+    </div>
+  </MotionConfig>;
 }

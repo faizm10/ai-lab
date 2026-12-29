@@ -55,6 +55,10 @@ export function composeBriefing(i: {
   // If we cannot see, say so rather than claim that all is well.
   if (i.sourcesDown.length && tone === "clear") { tone = "heads_up"; detail = `We can't reach ${i.sourcesDown.join(" and ")} right now, so check before you leave.`; headline = "Can't confirm your commute"; }
 
+  if (today && c?.[heading].legs.some(leg => leg.route?.startsWith("GO:"))) {
+    if (tone === "clear") headline = "No local disruptions reported";
+    detail += " Check GO Transit for live delays.";
+  }
   const f = i.weather?.forecast?.[0];
   return {
     day: i.day, tone, headline, detail,

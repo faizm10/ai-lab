@@ -1,0 +1,110 @@
+:root {
+  --ground: #101215;
+  --panel: #171a1e;
+  --line: #262a30;
+  --ink: #f4f4f3;
+  --muted: #a3a6ad;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  max-width: 688px;
+  margin: auto;
+  padding: clamp(56px, 14vh, 136px) 24px 32px;
+  background: var(--ground);
+  color: var(--ink);
+  font:
+    400 16px/1.5 "Helvetica Neue",
+    Helvetica,
+    Arial,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  flex: 1;
+}
+h1,
+h2 {
+  font-weight: 500;
+}
+h1 {
+  font-size: 28px;
+  line-height: 1.25;
+}
+h2 {
+  display: flex;
+  justify-content: space-between;
+  font-size: 20px;
+  line-height: 1.4;
+}
+p,
+footer {
+  color: var(--muted);
+}
+h1 + p {
+  margin-top: 6px;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 6px;
+  border-radius: 12px;
+}
+.project {
+  display: block;
+  margin-top: 56px;
+}
+.map {
+  display: block;
+  margin-bottom: 20px;
+  padding: clamp(24px, 7vw, 52px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  transition: border-color 0.2s;
+}
+.map img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+h2 span {
+  color: var(--muted);
+  transition: transform 0.2s;
+}
+.project:hover .map {
+  border-color: var(--muted);
+}
+.project:hover h2 span {
+  transform: translateX(4px);
+}
+footer {
+  margin-top: 72px;
+}
+footer a {
+  display: inline-block;
+  /* A 44px target around the 24px logo, still aligned with the text above. */
+  margin: -10px;
+  padding: 10px;
+}
+footer svg {
+  display: block;
+}
+footer a:hover {
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

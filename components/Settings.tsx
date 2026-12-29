@@ -40,7 +40,7 @@ export function Settings({ me, onChanged, onClose }: { me: Me; onChanged(): void
         </div>
       </section>
       {error && <Problem>{error}</Problem>}
-      <Link className="link text-sm" href="/status">Data sources and system status</Link>
+      <Link className="link text-sm" href="/labs/citypulse/status">Data sources and system status</Link>
     </div>
   );
 }

@@ -3,11 +3,11 @@ import { useMemo, useState } from "react";
 import type { LonLat } from "@/lib/geo";
 import type { Itinerary } from "@/lib/types";
 import { ago, api, hhmm12, LABEL, type Insight, type Me } from "./api";
-import { CommuteStrip } from "./CommuteStrip";
 import { useNow, type Change } from "./hooks";
 import { Glyph, Icon } from "./icons";
 import { InsightRow, RuledOut } from "./Insights";
 import type { Selection } from "./map/engine";
+import { TripSteps, TripSummary } from "./Trip";
 
 const TONE = { clear: "text-clear", heads_up: "text-ink", disrupted: "text-transit" };
 const VERB = { created: "New", updated: "Updated", resolved: "Cleared" };
@@ -35,8 +35,15 @@ export function Today({ me, trip, heading, openId, onOpen, recent, onSelect, onE
       <h2 className={`text-[25px] leading-[1.15] font-extrabold tracking-tight text-balance ${TONE[b.tone]}`}>{b.headline}</h2>
       <p className="mt-1.5 text-[15px]">{b.detail}</p>
       {c && trip && b.commute ? <>
-        <CommuteStrip trip={trip} from={heading === "outbound" ? c.from.label : c.to.label} to={heading === "outbound" ? c.to.label : c.from.label} insights={me.insights.filter((x) => x.evidence.direction === heading || x.evidence.direction === "both")} />
-        <div className="mt-2 flex items-start justify-between gap-3 text-sm text-soft"><p>Leave at {hhmm12(b.commute.when)}, about {b.commute.minutes} min{b.commute.slowZones ? `, ${b.commute.slowZones} slow ${b.commute.slowZones === 1 ? "zone" : "zones"}` : ""}.</p><button className="shrink-0 font-semibold text-you" onClick={onEdit}>Edit</button></div>
+        <section className="trip-card" aria-label="Your next trip">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="min-w-0 truncate text-sm font-bold">{b.commute.label}{heading === "outbound" && c.arriveBy && <span className="font-normal text-soft"> by {hhmm12(c.arriveBy)}</span>}</h3>
+            <button className="quiet shrink-0" aria-label="Edit commute" onClick={onEdit}>Edit</button>
+          </div>
+          <TripSummary trip={trip} departAt={b.commute.when} minutes={b.commute.minutes} />
+          <TripSteps trip={trip} departAt={b.commute.when} minutes={b.commute.minutes} from={heading === "outbound" ? c.from.label : c.to.label} to={heading === "outbound" ? c.to.label : c.from.label} insights={me.insights.filter((x) => x.evidence.direction === heading || x.evidence.direction === "both")} onOpen={onOpen} />
+          {b.commute.slowZones > 0 && <p className="mt-2 text-xs text-soft">{b.commute.slowZones} slow {b.commute.slowZones === 1 ? "zone" : "zones"} on this trip{Math.round(b.commute.slowSec / 60) > 0 ? ", included in the arrival time" : ""}.</p>}
+        </section>
       </> : <button className="btn mt-4" onClick={onEdit}>Add your commute</button>}
       {b.weather && <p className="mt-3 text-sm">{b.weather.tempC !== null && <strong>{Math.round(b.weather.tempC)}°</strong>} {b.weather.text}{(b.weather.gustKmh ?? 0) >= 50 ? `, gusts to ${b.weather.gustKmh} km/h` : ""}{b.weather.aqhi !== null && b.weather.aqhi >= 4 ? `, air quality index ${Math.round(b.weather.aqhi)}` : ""}</p>}
 

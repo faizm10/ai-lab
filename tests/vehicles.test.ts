@@ -16,3 +16,22 @@ describe("live vehicles", () => {
   it("does not guess crowding when it isn't reported", () => expect(parse([v("1")])[0][5]).toBe(-1));
   it("draws a line for each direction", () => { const l = routeLines("toronto", "504"); expect(l).toHaveLength(2); expect(l[0].line.length).toBeGreaterThan(20); });
 });
+
+describe("rapid transit map", () => {
+  it("keeps platform coordinates but labels transfer stations only once", async () => {
+    const { GET } = await import("@/app/api/lines/route");
+    const network = await GET().json();
+    const stations: GeoJSON.Feature<GeoJSON.Point, {station: string; lines: string; id: string; label: boolean}>[] = network.stations.features;
+    const labelled = stations.filter(s => s.properties.label);
+    expect(new Set(labelled.map(s=>s.properties.station)).size).toBe(labelled.length);
+    const transfer = stations.filter(s => s.properties.station==="Bloor-Yonge");
+    expect(transfer.map(s=>s.properties.id).sort()).toEqual(["1","2"]);
+    expect(transfer.filter(s=>s.properties.label)).toHaveLength(1);
+    expect(transfer.every(s=>s.properties.lines==="1 / 2")).toBe(true);
+    for (const line of network.features) {
+      const stops = stations.filter(s=>s.properties.id===line.properties.id);
+      expect(stops.length).toBeGreaterThan(1);
+      expect(stops.every(s=>s.geometry.coordinates.every(Number.isFinite))).toBe(true);
+    }
+  });
+});

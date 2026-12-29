@@ -1,10 +1,10 @@
 "use client";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Vehicle } from "@/lib/live/vehicles";
 import type { LonLat } from "@/lib/geo";
 import type { Category } from "@/lib/types";
 import { api } from "./api";
-import type { Theme } from "./map/theme";
+
 
 /** Null on the server and while the page starts up, when the screen size is not known yet. */
 export function useWide(): boolean | null {
@@ -13,18 +13,6 @@ export function useWide(): boolean | null {
 export function useMedia(q: string) {
   return useSyncExternalStore((cb) => { const m = matchMedia(q); m.addEventListener("change", cb); return () => m.removeEventListener("change", cb); }, () => matchMedia(q).matches, () => false);
 }
-const themeSubs = new Set<() => void>();
-export function useTheme(): [Theme, () => void] {
-  const theme = useSyncExternalStore((cb) => { themeSubs.add(cb); return () => themeSubs.delete(cb); }, () => (document.documentElement.dataset.theme as Theme) || "light", () => "light" as Theme);
-  const toggle = useCallback(() => {
-    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem("cp-theme", next); } catch { /* private mode */ }
-    themeSubs.forEach((f) => f());
-  }, []);
-  return [theme, toggle];
-}
-
 /** Re-render on a clock, for "3 min ago" and the timeline's now line. */
 export function useNow(everyMs: number) {
   const [now, setNow] = useState(() => Date.now());

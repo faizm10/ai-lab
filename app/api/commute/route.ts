@@ -1,3 +1,4 @@
+import { reachable } from "@/lib/plan/transit";
 import { z } from "zod";
 import { createWatch } from "@/lib/watches";
 import { getDb, json } from "@/lib/db";
@@ -7,18 +8,22 @@ import { pointSchema, type Commute } from "@/lib/types";
 
 const place = z.object({ label: z.string().min(1).max(80), at: pointSchema });
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-const schema = z.object({ from: place, to: place, mode: z.enum(["transit", "drive", "bike"]), days: z.array(z.number().int().min(0).max(6)).min(1), departAt: time, returnAt: time, option: z.string().max(200), stepFree: z.boolean().default(false) });
+const schema = z.object({ includeGO: z.boolean().default(false), from: place, to: place, mode: z.enum(["transit", "drive", "bike"]), days: z.array(z.number().int().min(0).max(6)).min(1), departAt: time, arriveBy: time.optional(), returnAt: time, option: z.string().max(200), stepFree: z.boolean().default(false) });
 
 export const PUT = (req: Request) => withUser(async (u) => {
   const b = await body(req, schema);
   // Plan again on the server: the client chooses which option, not what is in it.
-  const out = planOptions(u.cityId, b.from.at, b.to.at, b.mode);
-  const back = planOptions(u.cityId, b.to.at, b.from.at, b.mode);
+  const includeGO = b.mode === "transit" && b.includeGO;
+  if (![b.from.at, b.to.at].every(p => reachable(u.cityId, p, includeGO)))
+    throw new HttpError(400, "These places are outside the selected service area.");
+  const arriveBy = b.mode === "transit" ? b.arriveBy : undefined;
+  const out = planOptions(u.cityId, b.from.at, b.to.at, b.mode, { departAt: b.departAt, arriveBy, includeGO });
+  const back = planOptions(u.cityId, b.to.at, b.from.at, b.mode, { departAt: b.returnAt, includeGO });
   const outbound = out.find((o) => o.label === b.option) ?? out[0];
-  if (!outbound || !back.length) throw new HttpError(404, "No route found between these places");
+  if (!outbound || !back.length) throw new HttpError(404, outbound ? "No return trip found. Try heading home earlier." : "No route found between these places");
   const routes = (o: (typeof back)[number]) => o.legs.map((l) => l.route ?? "").filter(Boolean).sort().join();
   const inbound = back.find((o) => routes(o) === routes(outbound)) ?? back[0];
-  const data: Omit<Commute, "id"> = { from: b.from, to: b.to, mode: b.mode, days: b.days, departAt: b.departAt, returnAt: b.returnAt, outbound, inbound };
+  const data: Omit<Commute, "id"> = { includeGO, from: b.from, to: b.to, mode: b.mode, days: b.days, departAt: outbound.departAt ?? b.departAt, ...(arriveBy && { arriveBy }), returnAt: b.returnAt, outbound, inbound };
 
   const db = await getDb();
   const id = await db.tx(async (tx) => {

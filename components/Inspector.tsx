@@ -4,6 +4,7 @@ import type { LonLat } from "@/lib/geo";
 import type { Vehicle } from "@/lib/live/vehicles";
 import type { Category, Schedule } from "@/lib/types";
 import { ago, api, clock12, hhmm12, LABEL, type Insight, type Me } from "./api";
+import type { RailLine } from "./Overview";
 import { useNow } from "./hooks";
 import { Glyph, Icon, Problem } from "./icons";
 import type { CityFeature, Selection } from "./map/engine";
@@ -57,20 +58,27 @@ function EventView({ id, me, onSelect, onRefresh }: Common & { id: string }) {
   );
 }
 
-function RouteView({ info, error, vehicle, me, onSelect, onRefresh }: Common & { info: RouteInfo | null; error?: string; vehicle: Vehicle | null }) {
+function RouteView({ info, error, vehicle, me, onSelect, onRefresh, rail, onStation }: RailControls & Common & { info: RouteInfo | null; error?: string; vehicle: Vehicle | null }) {
   const now = useNow(1000);
   if (!info) return <p className="text-sm text-soft">{error ?? "Loading…"}</p>;
   const short = info.rapid ? `Line ${info.id}` : `the ${info.id}`;
   return (
     <>
+      {rail ? <div className="rail-detail" style={{"--rail":rail.color} as React.CSSProperties}>
+        <h2><span data-line={rail.id}>{rail.id}</span>{rail.name}</h2>
+        <p>{rail.stops[0]?.name} – {rail.stops.at(-1)?.name}</p>
+        <details><summary>{rail.stops.length} stops <Glyph i="chevron" className="chev" size={14}/></summary>
+          <ol>{rail.stops.map((stop,i)=><li key={i}><button onClick={()=>onStation(stop)}>{stop.name}</button></li>)}</ol>
+        </details>
+      </div> : <>
       <p className="flex items-center gap-1.5 text-sm font-semibold"><Glyph i="bus" />{vehicle ? `Vehicle ${vehicle[0]}` : "TTC route"}</p>
-      <h2 className="mt-1.5 text-lg leading-snug font-bold">{info.name}</h2>
+      <h2 className="mt-1.5 text-lg leading-snug font-bold">{info.name}</h2></>}
       {vehicle && <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         {vehicle[7] && <><dt className="text-soft">Next stop</dt><dd>{vehicle[7]}</dd></>}
         {vehicle[5] >= 0 && <><dt className="text-soft">Crowding</dt><dd>{CROWD[vehicle[5]]}</dd></>}
         <dt className="text-soft">Reported</dt><dd>{ago(now - vehicle[6] * 1000)}</dd>
       </dl>}
-      {info.rapid && <p className="mt-2 text-sm text-soft">The TTC doesn’t publish live train positions, so none are shown.</p>}
+      {info.rapid && <p className="mt-2 text-sm text-soft">The TTC doesn’t publish live train positions.</p>}
       <h3 className="mt-4 text-sm font-bold">{info.alerts.length ? "Service alerts" : "No service alerts"}</h3>
       <ul className="mt-0.5">{info.alerts.map((a) => <Row key={a.id} c="transit" title={a.title} onClick={() => onSelect({ type: "event", id: a.id })} />)}</ul>
       <div className="mt-4"><Follow body={{ route: info.id }} on={!!me?.watches.some((w) => w.spec.scope.type === "routes" && w.spec.scope.routes.includes(info.id))} label={short} onDone={onRefresh} /></div>
@@ -93,7 +101,8 @@ function HoodView({ name, inside, me, onSelect, onRefresh, onLayers }: Common & 
 }
 
 interface Common { me: Me | null; onSelect(s: Selection, at?: LonLat): void; onRefresh(): void }
-export function Inspector({ sel, route, routeError, vehicle, inside, onLayers, ...rest }: Common & { sel: NonNullable<Selection>; route: RouteInfo | null; routeError?: string; vehicle: Vehicle | null; inside: CityFeature[]; onLayers(c: Category[]): void }) {
+interface RailControls {rail?: RailLine; onStation(stop:RailLine["stops"][number]):void}
+export function Inspector({ sel, route, routeError, vehicle, inside, onLayers, ...rest }: Common & RailControls & { sel: NonNullable<Selection>; route: RouteInfo | null; routeError?: string; vehicle: Vehicle | null; inside: CityFeature[]; onLayers(c: Category[]): void }) {
   if (sel.type === "event") return <EventView id={sel.id} {...rest} />;
   if (sel.type === "hood") return <HoodView name={sel.name} inside={inside} onLayers={onLayers} {...rest} />;
   return <RouteView info={route} error={routeError} vehicle={sel.type === "vehicle" ? vehicle : null} {...rest} />;
