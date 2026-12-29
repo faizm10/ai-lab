@@ -30,20 +30,22 @@ export function Sheet({ label, header, children, stop, onStop, page }: { label: 
   const [h, setH] = useState(0);
   const first = useRef(true);
   useEffect(() => { const el = box.current!; const o = new ResizeObserver(() => setH(el.offsetHeight)); o.observe(el); return () => o.disconnect(); }, []);
-  const at = (s: number) => (s === 0 ? h - 128 : s === 1 ? h * 0.54 : 0);
-  useEffect(() => { if (!h) return; const to = stop === 0 ? h - 128 : stop === 1 ? h * 0.54 : 0; if (first.current) { y.set(to); first.current = false; } else { const a = animate(y, to, { type: "spring", stiffness: 380, damping: 38 }); return () => a.stop(); } }, [stop, h, y]);
+  const middle = h - Math.min(420, h * 0.55);
+  const at = (s: number) => (s === 0 ? h - 108 : s === 1 ? middle : 0);
+  useEffect(() => { if (!h) return; const to = stop === 0 ? h - 108 : stop === 1 ? middle : 0; if (first.current) { y.set(to); first.current = false; } else { const a = animate(y, to, { type: "spring", stiffness: 380, damping: 38 }); return () => a.stop(); } }, [stop, h, y, middle]);
   const end = (_: unknown, i: PanInfo) => {
     const want = y.get() + i.velocity.y * 0.15;
     const s = ([0, 1, 2] as const).reduce((a, b) => (Math.abs(at(b) - want) < Math.abs(at(a) - want) ? b : a));
     if (s === stop) animate(y, at(s), { type: "spring", stiffness: 380, damping: 38 }); else onStop(s);
   };
   return (
-    <motion.section ref={box} aria-label={label} drag="y" dragControls={drag} dragListener={false} dragMomentum={false} dragElastic={0.05} dragConstraints={{ top: 0, bottom: Math.max(0, h - 128) }} onDragEnd={end} style={{ y }} className="glass pointer-events-auto absolute inset-x-0 bottom-0 flex h-[calc(100dvh-64px)] flex-col rounded-t-3xl">
+    <motion.section ref={box} aria-label={label} drag="y" dragControls={drag} dragListener={false} dragMomentum={false} dragElastic={0.05} dragConstraints={{ top: 0, bottom: Math.max(0, h - 108) }} onDragEnd={end} data-stop={stop} style={{ y }} className="glass pointer-events-auto absolute inset-x-0 bottom-0 flex h-[calc(100dvh-64px)] flex-col rounded-t-3xl">
       <div className="shrink-0 touch-none px-5 pt-2" onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("button:not([data-grip]), a, input")) drag.start(e); }}>
         <button data-grip aria-label={stop === 2 ? "Shrink panel" : "Expand panel"} className="mx-auto block px-6 py-1.5" onClick={() => onStop(stop === 2 ? 0 : ((stop + 1) as 1 | 2))}><span className="block h-1 w-10 rounded-full bg-field" /></button>
         {header}
       </div>
-      <div key={page} className="scroll min-h-0 flex-1 px-5" style={{ paddingBottom: 24 + (stop === 1 ? h * 0.54 : 0) }}>{children}</div>
+      {/* Limit keyboard and touch scrolling to the part of the sheet above the fold. */}
+      <motion.div key={page} className="scroll min-h-0 flex-1 px-5 pb-6" style={{ marginBottom: y }}>{children}</motion.div>
     </motion.section>
   );
 }

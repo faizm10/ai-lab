@@ -1,10 +1,10 @@
 import type { LonLat } from "@/lib/geo";
 import type { Itinerary, Mode } from "@/lib/types";
 import { planStreet } from "./street";
-import { transitOptions } from "./transit";
+import { transitOptions, type When } from "./transit";
 
-export function planOptions(cityId: string, from: LonLat, to: LonLat, mode: Mode): Itinerary[] {
-  if (mode === "transit") return transitOptions(cityId, from, to);
+export function planOptions(cityId: string, from: LonLat, to: LonLat, mode: Mode, when: When = {}): Itinerary[] {
+  if (mode === "transit") return transitOptions(cityId, from, to, 3, when);
   const it = planStreet(cityId, from, to, mode);
   if (!it) return [];
   // One alternative that avoids the street carrying most of the first option.

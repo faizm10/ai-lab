@@ -71,6 +71,8 @@ export interface Leg {
   /** transit */
   route?: string;
   routeName?: string;
+  departure?: string;
+  arrival?: string;
   routeType?: number;
   color?: string;
   dir?: number;
@@ -84,15 +86,20 @@ export interface Itinerary {
   minutes: number;
   label: string;
   legs: Leg[];
+  /** When to leave, for trips planned to arrive by a set time. */
+  departAt?: string;
 }
 export interface Place { label: string; at: LonLat }
 export interface Commute {
+  includeGO?: boolean;
   id: string;
   from: Place;
   to: Place;
   mode: Mode;
   days: number[];
+  /** With arriveBy, the latest time to leave and still arrive by then. */
   departAt: string;
+  arriveBy?: string;
   returnAt: string;
   outbound: Itinerary;
   inbound: Itinerary;

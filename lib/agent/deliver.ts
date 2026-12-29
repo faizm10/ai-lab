@@ -56,7 +56,7 @@ export async function deliverDue(cityId: string, now = new Date()): Promise<{ de
     // Claim before sending: a retried step must not push twice.
     const claimed = await db.query("update insights set delivered_at = $2 where id = $1 and delivered_at is null returning id", [i.id, now]);
     if (!claimed.length) continue;
-    const r = await push(i.user_id, { title: i.headline, body: i.action ?? i.body.slice(0, 180), url: `/?insight=${i.id}`, tag: i.event_id });
+    const r = await push(i.user_id, { title: i.headline, body: i.action ?? i.body.slice(0, 180), url: `/labs/citypulse?insight=${i.id}`, tag: i.event_id });
     if (r.retry) {
       // Put it back for the next pulse. It is checked for relevance again then.
       await db.query("update insights set delivered_at = null where id = $1", [i.id]);

@@ -76,7 +76,7 @@ const lineOf = (ev: CityEvent): LonLat[] => {
 function roadHit(ev: CityEvent, leg: Leg): Hit | null {
   const line = lineOf(ev);
   if (!line.length || leg.kind === "walk") return null;
-  const surface = leg.kind === "transit" && leg.routeType !== 1;
+  const surface = leg.kind === "transit" && leg.routeType !== 1 && leg.routeType !== 2;
   const closed = ev.tags.includes("closed");
   if (leg.kind === "transit" && !(surface && closed)) return null;
   if (line.length === 1) {
@@ -97,7 +97,7 @@ function alternative(ev: CityEvent, c: Commute, dir: "outbound" | "inbound", hit
   let alt: Itinerary | null = null;
   if (c.mode === "transit") {
     if (ev.category !== "transit" || ev.transit?.accessibilityOnly) return null;
-    alt = planTransit(cityId, a, b, ev.transit!.stops.length > 1 ? { segment: { route: hit.leg.route!, stops: ev.transit!.stops, dir: ev.transit!.dir } } : { routes: [hit.leg.route!] });
+    alt = planTransit(cityId, a, b, ev.transit!.stops.length > 1 ? { segment: { route: hit.leg.route!, stops: ev.transit!.stops, dir: ev.transit!.dir } } : { routes: [hit.leg.route!] }, c.includeGO ? (dir === "outbound" ? c.departAt : c.returnAt) : undefined);
   } else {
     const line = lineOf(ev);
     if (line.length) alt = planStreet(cityId, a, b, c.mode, [line]);

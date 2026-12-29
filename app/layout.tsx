@@ -11,11 +11,11 @@ export const metadata: Metadata = {
   manifest: "/manifest.webmanifest",
   icons: { icon: "/icon.svg" },
 };
-export const viewport: Viewport = { themeColor: [{ media: "(prefers-color-scheme: light)", color: "#bfd5df" }, { media: "(prefers-color-scheme: dark)", color: "#0a1219" }], width: "device-width", initialScale: 1, viewportFit: "cover" };
+export const viewport: Viewport = {themeColor:"#151a20", colorScheme:"dark", width:"device-width",initialScale:1,viewportFit:"cover"};
 
-// Runs before paint: the saved theme never flashes, and data is on its way while the JavaScript still loads.
-const THEME = `try{var t=localStorage.getItem("cp-theme");document.documentElement.dataset.theme=t||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){document.documentElement.dataset.theme="light"}if(location.pathname==="/"){window.__early={};["/api/me","/api/map","/api/live?since=0","https://tiles.openfreemap.org/styles/"+(document.documentElement.dataset.theme==="dark"?"dark":"positron")].forEach(function(u){var p=fetch(u);p.catch(function(){});window.__early[u]=p});fetch("/maplibre-gl-worker.mjs?v=${version}",{priority:"low"}).catch(function(){})}`;
+// Begin fetching the city data and map style before hydration.
+const THEME = `if(location.pathname==="/labs/citypulse"){window.__early={};["/api/me","/api/map","/api/live?since=0","https://tiles.openfreemap.org/styles/dark"].forEach(function(u){var p=fetch(u);p.catch(function(){});window.__early[u]=p});fetch("/maplibre-gl-worker.mjs?v=${version}",{priority:"low"}).catch(function(){})}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return <html lang="en" className={sans.variable} suppressHydrationWarning><head><link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" /><script dangerouslySetInnerHTML={{ __html: THEME }} /></head><body>{children}</body></html>;
+  return <html lang="en" data-theme="dark" className={sans.variable} suppressHydrationWarning><head><link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" /><script dangerouslySetInnerHTML={{ __html: THEME }} /></head><body>{children}</body></html>;
 }

@@ -1,5 +1,5 @@
 import { lineLengthM, distM, type LonLat } from "@/lib/geo";
-import { gazetteer, streetNet } from "./network";
+import { gazetteer, goData, streetNet, type GazRow } from "./network";
 import { edgeLine } from "./street";
 import type { Place } from "@/lib/types";
 
@@ -10,15 +10,21 @@ const ALIAS: [RegExp, string][] = [
   [/['’.]/g, ""],
 ];
 const norm = (s: string) => ALIAS.reduce((t, [re, to]) => t.replace(re, to), s.toLowerCase()).replace(/[^a-z0-9& ]/g, " ").replace(/\s+/g, " ").trim();
-const KIND_BONUS: Record<string, number> = { station: 3, neighbourhood: 2, major: 1.5, intersection: 0 };
+const KIND_BONUS: Record<string, number> = { station: 3, "GO train": 2.8, "GO bus": 0.5, neighbourhood: 2, major: 1.5, intersection: 0 };
 
 const index = new Map<string, { name: string; kind: string; n: string; words: string[]; at: [number, number] }[]>();
 function rows(cityId: string) {
-  if (!index.has(cityId))
-    index.set(cityId, gazetteer(cityId).map(([name, kind, lon, lat]) => {
+  if (!index.has(cityId)) {
+    const go = goData(cityId);
+    const trains = new Set(go.routes.filter(r => r.type === 2).map(r => r.id));
+    const rail = new Set(go.patterns.filter(p => trains.has(p.route)).flatMap(p => p.stops));
+    const regional = go.stops.map<GazRow>(([, name, lon, lat], i) =>
+      [name, rail.has(i) ? "GO train" : "GO bus", lon, lat]);
+    index.set(cityId, [...gazetteer(cityId), ...regional].map(([name, kind, lon, lat]) => {
       const n = norm(name);
       return { name, kind, n, words: n.split(/[ &]+/), at: [lon, lat] as [number, number] };
     }));
+  }
   return index.get(cityId)!;
 }
 
